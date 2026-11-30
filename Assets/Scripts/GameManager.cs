@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.UI;
 using System.Collections.Generic;
 
 namespace NeonCoast
@@ -34,19 +35,55 @@ namespace NeonCoast
         }
         List<Pickup> pickups = new List<Pickup>();
 
+        static Text bootText;
+        static string bootLog = "";
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
         {
             if (Instance != null) return;
+            // On-screen boot log: if the game ever shows a black screen, this
+            // yellow text says exactly how far startup got (no PC / logcat
+            // needed to read it). It also captures any runtime error.
+            GameObject canvasGo = new GameObject("BootCanvas");
+            DontDestroyOnLoad(canvasGo);
+            Canvas canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 100;
+            GameObject textGo = new GameObject("BootLog");
+            textGo.transform.SetParent(canvasGo.transform);
+            bootText = textGo.AddComponent<Text>();
+            bootText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            bootText.fontSize = 22;
+            bootText.color = Color.yellow;
+            bootText.alignment = TextAnchor.UpperLeft;
+            RectTransform rt = textGo.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(10f, -10f);
+            rt.sizeDelta = new Vector2(1200f, 400f);
+            Note("BOOT");
+            Application.logMessageReceived += (condition, stackTrace, type) =>
+            {
+                if (type == LogType.Error || type == LogType.Exception)
+                    Note("ERR: " + condition);
+            };
             GameObject go = new GameObject("GameManager");
             DontDestroyOnLoad(go);
             go.AddComponent<GameManager>();
+        }
+
+        public static void Note(string line)
+        {
+            bootLog += line + "\n";
+            if (bootText != null) bootText.text = bootLog;
         }
 
         void Awake()
         {
             Instance = this;
             SaveSystem.Load();
+            Note("Save loaded");
 
             Application.targetFrameRate = 30;
             QualitySettings.vSyncCount = 0;
@@ -59,8 +96,22 @@ namespace NeonCoast
             Time.fixedDeltaTime = 0.02f;
             Time.maximumDeltaTime = 0.05f;
 
+            // Camera FIRST: if anything below throws, the screen still shows
+            // sky instead of black, and the boot log stays visible.
+            GameObject camGo = new GameObject("MainCamera");
+            camGo.tag = "MainCamera";
+            UnityEngine.Camera cam = camGo.AddComponent<UnityEngine.Camera>();
+            camGo.AddComponent<AudioListener>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.45f, 0.65f, 0.85f);
+            cam.nearClipPlane = 0.3f;
+            cam.farClipPlane = 1200f;
+            cam.fieldOfView = 62f;
+            Note("Camera ready");
+
             // World.
-            CityBuilder.Build();
+            try { CityBuilder.Build(); Note("City built"); }
+            catch (System.Exception e) { Note("CITY FAIL: " + e.Message); }
 
             // Sun + sky.
             GameObject sunGo = new GameObject("Sun");
@@ -74,23 +125,14 @@ namespace NeonCoast
             RenderSettings.ambientSkyColor = new Color(0.55f, 0.65f, 0.8f);
             RenderSettings.ambientEquatorColor = new Color(0.5f, 0.45f, 0.4f);
             RenderSettings.ambientGroundColor = new Color(0.25f, 0.22f, 0.2f);
-
-            // Camera + listener.
-            GameObject camGo = new GameObject("MainCamera");
-            camGo.tag = "MainCamera";
-            UnityEngine.Camera cam = camGo.AddComponent<UnityEngine.Camera>();
-            camGo.AddComponent<AudioListener>();
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.45f, 0.65f, 0.85f);
-            cam.nearClipPlane = 0.3f;
-            cam.farClipPlane = 1200f;
-            cam.fieldOfView = 62f;
+            Note("Sun ready");
 
             // Player.
             GameObject playerGo = new GameObject("Rio");
             playerGo.transform.position = CityBuilder.PlayerSpawn;
             Player = playerGo.AddComponent<PlayerController>();
             Shooting = playerGo.AddComponent<Shooting>();
+            Note("Player ready");
 
             // Parked cars.
             Color[] carColors = {
@@ -112,15 +154,21 @@ namespace NeonCoast
             AllCars.Add(boat);
 
             // Systems.
-            Wanted = gameObject.AddComponent<WantedSystem>();
-            Missions = gameObject.AddComponent<MissionManager>();
-            NPCs = gameObject.AddComponent<NPCManager>();
-            Radio = gameObject.AddComponent<RadioManager>();
-            Hud = gameObject.AddComponent<HUD>();
-            Phone = gameObject.AddComponent<PhoneUI>();
+            try
+            {
+                Wanted = gameObject.AddComponent<WantedSystem>();
+                Missions = gameObject.AddComponent<MissionManager>();
+                NPCs = gameObject.AddComponent<NPCManager>();
+                Radio = gameObject.AddComponent<RadioManager>();
+                Hud = gameObject.AddComponent<HUD>();
+                Phone = gameObject.AddComponent<PhoneUI>();
+                Note("Systems ready");
+            }
+            catch (System.Exception e) { Note("SYSTEMS FAIL: " + e.Message); }
 
-            Hud.SetCash(SaveSystem.Cash);
-            Hud.SetObjective(Missions.CurrentTitle, Missions.CurrentObjective);
+            if (Hud != null) Hud.SetCash(SaveSystem.Cash);
+            if (Hud != null && Missions != null) Hud.SetObjective(Missions.CurrentTitle, Missions.CurrentObjective);
+            Note("READY");
         }
 
         void Update()
